@@ -1,5 +1,12 @@
 //#define INVINCIBLE
 
+.const ELEVATOR_ROOM = 3
+.const ELEVATOR_TICK_FRAMES = 8
+.const ELEVATOR_STOP_TICKS = 31
+.const ELEVATOR_STOP_TICKS_OUTSIDE = 32
+.const ELEVATOR_OPEN_START = 11
+.const ELEVATOR_OPEN_TICK = 14
+.const ELEVATOR_CLOSE_TICK = 28
 .const p0start = $02
 .var p0current = p0start
 .function reservep0(n)
@@ -9,7 +16,7 @@
 	.return result	
 }
 
-.const sid = LoadSid("..\sid\keystone_kapers_8000.sid")
+.const sid = LoadSid("../sid/Keystone_Kapers_8000.sid")
 
 .const KOALA_TEMPLATE = "C64FILE, Bitmap=$0000, ScreenRam=$1f40, ColorRam=$2328, BackgroundColor = $2710"
 .var kla = LoadBinary("../assets/kkload1.kla", KOALA_TEMPLATE)
@@ -66,7 +73,6 @@
 .const copfloor = reservep0(1)
 
 .const gamelevel = reservep0(1)
-.const menulevel = reservep0(1)
 
 .const huddone = reservep0(1) //signal that the hud at the top has been drawn
 
@@ -117,13 +123,11 @@
 				lda #$0b
 				sta $d011
 	
-				lda #$01
-				sta menulevel					
 	splashloop:
 
 				jsr splash
 
-				lda menulevel
+				lda #1
 				sta gamelevel
 								
 				jsr vsync
@@ -143,8 +147,6 @@
 				
 				jsr game_init
 				
-				jsr environment.init //in the original the elevator is only initialized once per game, so each level
-									 //starts with the elevator in the position it was at the previous level 
 
 	levelloop:	
 						
@@ -1054,12 +1056,8 @@ level_init:
 			!skp:
 				jsr sid.init
 
-				ldx #31
-				lda #0
-			!:	sta item_collected,x
-				dex
-				bpl !-
-				
+				jsr loot.init
+
 				lda #%11111111
 				sta mcspriteslevel1 + 1
 			
@@ -1149,6 +1147,8 @@ set_room:
 			!:	sta object_list,x
 				dex
 				bpl !-
+				sta environment.elevator_paused_floor
+				sta environment.elevator_saved_type
 				
 				ldx currentroom
 				
@@ -1261,7 +1261,8 @@ set_room:
 				sta initcode + 2
 						
 		initcode:
-				jmp $2020
+				jsr $2020
+				jmp loot.deploy
 }
 
 
@@ -1309,15 +1310,19 @@ collision_detection:
 			#endif
 
 			
-				//test time_out
+		!check_chase_end:
+				lda robber.escaped
+				bne !lost_chase+
 				lda timer_value
-				bpl !skp+
-
+				bmi !lost_chase+
+				ora timer_value + 1
+				bne !chase_active+
+			!lost_chase:
 				jmp death
-				
-			!skp:		
+
+			!chase_active:
 				lda cop.status
-				and #STATUS_ELEVATOR
+				and #STATUS_ELEVATOR | STATUS_ESCALATOR
 				bne !notest+
 				
 				//test catch the robber first, using software collision detection. This will also eliminate ambiguity 	
@@ -1355,6 +1360,7 @@ collision_detection:
 					
 				//collided with a sprite at level x
 				lda object_list.type,y
+				beq !done+
 				cmp #OBJECT_RADIO
 				bcc !bonus+
 				beq !radio+
@@ -1369,21 +1375,14 @@ collision_detection:
 		!non_deadly_enemy:
 				//freezes the cop and subtract 9 seconds
 				jsr freeze
-				jmp !done+		
+				jmp !check_chase_end-
 				 
 		!bonus:
 				jsr clear_object
 				
-				tya
-				asl
-				asl
-				asl
-				clc
-				adc currentroom
-				tax
 				lda #1
-				sta item_collected,x
-				
+				sta loot.collected,y
+
 				//adds 50 points
 				jsr add_score_50
 				
@@ -1391,16 +1390,11 @@ collision_detection:
 				jmp !done+
 				
 		!radio:		
-				//we must test that collision didn't happen with the radio rays. 
-				//We use a (forgiving) approximation: if the cop is jumping, and if he is above a certain height, we test collision with the button sprite, not the feet
+				// Match Atari 2600 ($F2FB): ignore radio collisions once jump height >= 6.
 				ldx cop.jumpclock
 				lda cop.jumppath,x
-				cmp #7
+				cmp #6
 				bcc !non_deadly_enemy-
-				//only test button sprite
-				lda ld01e,y
-				and #%01000000
-				bne !non_deadly_enemy-
 				jmp !done+
 
 				
@@ -1758,33 +1752,36 @@ death:
 
 freeze:
 {
-				//play the sfx
 				:sfx(SFX_HIT)
-				lda #50
-				sta p0tmp
-			!:  jsr panelvsync
-				dec p0tmp
-				bne !-
-				
+				lda #36
+				sta stun_frames
+			!stunned:
+				lda stun_frames
+				and #3
+				bne !advance_world+
+				jsr timer.subtract_one
+				lda timer_value
+				ora timer_value + 1
+				beq !done+
+
+			!advance_world:
+				jsr panelvsync
+				inc clock
+				jsr robber.update
+				lda robber.escaped
+				bne !done+
+				jsr environment.update
+				dec stun_frames
+				bne !stunned-
+
+			!done:
+				lda #0
+				sta stun_frames
 				ldy copfloor
-				jsr clear_object
-				
-				
-				lda timer_value + 1
-				sec
-				sbc #9
-				bcs !ok+
-				
-				clc
-				adc #10
-				
-				dec timer_value + 0
-				
-			!ok:
-				sta timer_value + 1
-				jsr timer.update
-				
-				rts
+				jmp clear_object
+
+	stun_frames:
+	.byte 0
 }
 
 
@@ -1812,8 +1809,6 @@ l2prio:	.byte 	$c0,	$00,	$ff,	$00,	$00,	$00,	$ff,	$00
 
 //each room could have a collectable item.
 //we keep track of that item being collected, so uppon re-entering a room we replace it with a radio
-item_collected:
-.fill 32,0
 
 .pc = sid.location "sid"
 .fill sid.size, sid.getData(i)
@@ -1821,13 +1816,13 @@ item_collected:
 .pc = $7000 "hud font"
 hud_font:
 .fill 2*8,%01010101
-.const digitpic = LoadPicture("..\assets\digits_shadow.png", List().add(0,$0000ff,$000001,$ffffff))
+.const digitpic = LoadPicture("../assets/digits_shadow.png", List().add(0,$0000ff,$000001,$ffffff))
 .for (var c = 0; c < 20; c++)
 	.for (var b = 0; b < 8; b++)
 		.byte digitpic.getMulticolorByte(c,b) 
 
 .label HEAD_CHARS = (* - hud_font) / 8
-.const headpic = LoadPicture("..\assets\head.png", List().add(0,$0000ff,$00ff00,$ff0000))
+.const headpic = LoadPicture("../assets/head.png", List().add(0,$0000ff,$00ff00,$ff0000))
 .fill 16, headpic.getMulticolorByte(0,i)
 .fill 16, headpic.getMulticolorByte(1,i)
 
@@ -1846,7 +1841,7 @@ radar_chars:
 
 .pc = $4800 "sprites"
 cop_sprites:
-.const herospr = LoadBinary("..\sprites\hero.bin")
+.const herospr = LoadBinary("../sprites/hero.bin")
 .for (var s = 0; s < 12; s++)
 {
 	.var spr0 = List()
@@ -1876,21 +1871,21 @@ cop_sprites:
 
 
 robber_sprites:
-.import binary "..\sprites\robber.bin"
+.import binary "../sprites/robber.bin"
 house_sprites:
-.import binary "..\sprites\house.bin"
+.import binary "../sprites/house.bin"
 trolley_sprites:
-.import binary "..\sprites\trolley.bin"
+.import binary "../sprites/trolley.bin"
 plane_sprites:
-.import binary "..\sprites\plane.bin"
+.import binary "../sprites/plane.bin"
 ball_sprites:
-.import binary "..\sprites\ball.bin"
+.import binary "../sprites/ball.bin"
 gold_sprite:
-.import binary "..\sprites\gold.bin"
+.import binary "../sprites/gold.bin"
 case_sprite:
-.import binary "..\sprites\case.bin"
+.import binary "../sprites/case.bin"
 radio_sprites:
-.import binary "..\sprites\radio.bin"
+.import binary "../sprites/radio.bin"
 
 //this is just one single doublewidth pixel to be used on top of lives left sprites
 badge_sprite:
@@ -1898,34 +1893,34 @@ badge_sprite:
 .byte %11000000,0,0, 0
 
 stopwatch_sprite:
-.import binary "..\sprites\stopwatch.bin"
+.import binary "../sprites/stopwatch.bin"
 
 level_sprite:
-.import binary "..\sprites\level.bin"
+.import binary "../sprites/level.bin"
 
 note_sprites:
-.import binary "..\sprites\note.bin"
+.import binary "../sprites/note.bin"
 
 empty_sprite:
 .fill 64,0
 
 radar_escalator_sprites:
-.import binary "..\sprites\radar_escalator.bin"
+.import binary "../sprites/radar_escalator.bin"
 radar_elevator_sprites:
-.import binary "..\sprites\radar_elevator.bin"
+.import binary "../sprites/radar_elevator.bin"
 radar_man_sprite:
 .byte 0,0,%00000010,0,0,%00000010
 .align 64
 logo_shadow_sprites:
-.import binary "..\sprites\logo_shadow.bin"
+.import binary "../sprites/logo_shadow.bin"
 
 getready_sprites:
-.import binary "..\sprites\getready.bin"
+.import binary "../sprites/getready.bin"
 gameover_sprites:
-.import binary "..\sprites\gameover.bin"
+.import binary "../sprites/gameover.bin"
 
 hero_stunned_sprites:
-.import binary "..\sprites\hero_stun.bin"
+.import binary "../sprites/hero_stun.bin"
 
 .pc = $3400 + 40 * 17 "credits"
 
@@ -1936,13 +1931,13 @@ hero_stunned_sprites:
 .text "          S. Cross : Music, Sfx         "
 .text "                                        "
 
-.text "Joystick up / down : Selects level -    "
+.text "                                        "
 .text "       Fire button : Starts game        "
 
 .pc = $b400 "splash screen scr"
-.import binary "..\assets\credits.scr"
+.import binary "../assets/credits.scr"
 .pc = $a000 "splash screen map"
-.const scm = LoadBinary("..\assets\credits.map")
+.const scm = LoadBinary("../assets/credits.map")
 .fill 16 * 320, scm.get(i)
 
 

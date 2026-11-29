@@ -67,7 +67,7 @@ add_score_50:
 			beq !skp+
 		
 			lda lives
-			cmp #6
+			cmp #4 // Kelly plus three reserves
 			bcs !skp+
 			inc lives
 			jsr put_lives
@@ -220,7 +220,8 @@ tick:
 			!underflow:		
 				lda #127
 				sta timer_value + 2
-				
+
+subtract_one:
 				dec timer_value + 1
 				bpl update
 				

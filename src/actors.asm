@@ -20,76 +20,70 @@ robber:
 				sta robberxh
 				sta robberframe
 				sta robberxdir
+				sta escaped
 				
 				rts
 				
 				
 		update:
-		
-				
-			!ok:
-				
+				lda escaped
+				beq !active+
+				rts
+			!active:
 				inc robberframe
 				lda robberframe
 				cmp #5*4
-				bne !skp+
-	
+				bcc !choose_direction+
 				lda #0
 				sta robberframe
-							
-			!skp:
 
-			
-				//if we are at the same floor of the cop, if we are running towards him, let's switch direction
-				
+			!choose_direction:
 				lda robberfloor
 				cmp copfloor
-				bne !next+
-			
-			
+				beq !same_floor+
+				// The route upstairs alternates sides on successive floors.
+				// If Kelly is above Harry, head toward the downstairs end.
+				lda robberfloor
+				bcc !upstairs+
+				eor #1
+			!upstairs:
+				and #1
+				jmp !move+
+
+			!same_floor:
 				lda robberroom
 				cmp currentroom
-				
-				beq !fine+
-				
-				lda #00
-				rol
-				cmp robberxdir
-				bne !next+
-				jmp !swdir+
-					
-			!fine:	
+				bne !run_away+
 				lda robberxh
 				lsr
 				lda robberxl
 				ror
-				
 				cmp copx
-				lda #00
+			!run_away:
+				lda #0
 				rol
-				cmp robberxdir
-				bne !next+
-			!swdir:	
-				lda robberxdir
 				eor #1
+
+			!move:
 				sta robberxdir
-				
-				
-			!next:
-			
+				jsr move
+
+				// Compensate for the longer C64 route so an idle chase can end in escape.
+				lda robberframe
+				bne !guard+
+				lda escaped
+				bne !guard_done+
 				lda robberxdir
+				jsr move
+			!guard:
+				lda escaped
+				bne !guard_done+
+				jmp escalator_guard
+			!guard_done:
+				rts
+	move:
 				beq !right+
-				
-			//left
-				lda #12
-				sta p0tmp
-				lda robberroom
-				bne !skp+
-			
-				lda #3
-				sta p0tmp
-				
-			!skp:	
+
 				lda robberxl
 				sec
 				sbc #1
@@ -97,113 +91,172 @@ robber:
 				lda robberxh
 				sbc #0
 				sta robberxh
-				
-				lsr 
+
+				lsr
 				lda robberxl
 				ror
-				
-				cmp p0tmp
-				bcs !next+
-				
-				lda robberroom
-				bne !switch+
-				
-				lda #0
-				sta robberxdir
-				
-				lda robberfloor
-				beq !incf+
-				
-				cmp #3
-				beq !decf+
-				
-				cmp copfloor
-				bcc !decf+
-				beq !decf+
-				
-			!incf:
-				inc robberfloor
-				jmp !next+
-				
-			!decf:
-				
-				dec robberfloor
-				jmp !next+
-				
-				
-			!switch:
+				ldx robberroom
+				beq !left_end+
+				cmp #12
+				bcs !done+
 				dec robberroom
 				lda #<332
 				sta robberxl
 				lda #>332
 				sta robberxh
-				jmp !next+	
-				
-				
+				rts
+
+			!left_end:
+				cmp #3
+				bcs !done+
+				lda #0
+				beq !change_floor+
+
 			!right:
-				lda #328 / 2 //-1
-				sta p0tmp
-				lda robberroom
-				cmp #7
-				bne !skp+
-				
-				lda #338 / 2
-				sta p0tmp
-				
-			!skp:
-				lda robberxl
-				clc
-				adc #1
-				sta robberxl
+				inc robberxl
+				bne !position+
+				inc robberxh
+			!position:
 				lda robberxh
-				adc #0
-				sta robberxh
-				
-				lsr 
+				lsr
 				lda robberxl
 				ror
-				
-				cmp p0tmp
-				bcc !next+
-				
-				lda robberroom
-				cmp #7
-				bcc !switch+
-				
-				lda #1
-				sta robberxdir
-				
-				lda robberfloor
-				beq !incf+
-				
-				cmp #3
-				beq !decf+
-				
-				cmp copfloor
-				bcc !decf+
-				beq !decf+
-				
-			!incf:
-				inc robberfloor
-				jmp !next+
-				
-			!decf:
-				
-				dec robberfloor
-				jmp !next+
-				
-			!switch:
+				ldx robberroom
+				cpx #7
+				beq !right_end+
+				cmp #328 / 2
+				bcc !done+
 				inc robberroom
-				lda #08
+				lda #8
 				sta robberxl
 				lda #0
 				sta robberxh
-				jmp !next+		
-				
-				
-			!next:
-			
 				rts
+
+			!right_end:
+				cmp #338 / 2
+				bcc !done+
+				lda #1
+				ldx robberfloor
+				bne !change_floor+
+				sta escaped
+				rts
+
+			!change_floor:
+				sta robberxdir
+				// The side Harry reached determines which floor it connects to.
+				eor robberfloor
+				lsr
+				bcs !climb+
+				lda robberfloor
+				cmp #3
+				beq !basement_end+
+				inc robberfloor
+				rts
+
+			!basement_end:
+				lda #<337
+				sta robberxl
+				lda #>337
+				sta robberxh
+				rts
+
+			!climb:
+				dec robberfloor
+			!done:
+				rts
+
+		// Match Atari 2600 ($F1FE-$F238): entering an escalator room on Harry's floor warps/clamps him away.
+		escalator_guard:
+				lda robberroom
+				cmp currentroom
+				bne !done+
+				cmp #0
+				beq !room0+
+				cmp #7
+				beq !room7+
+			!done:
+				rts
+
+			!room0:
+				lda copfloor
+				lsr
+				bcs !r0_up+
+				lda robberfloor
+				cmp copfloor
+				bne !done-
+				inc robberfloor
+				jmp !clamp_left+
+
+			!r0_up:
+				lda robberfloor
+				cmp copfloor
+				beq !r0_warp_up+
+				clc
+				adc #1
+				cmp copfloor
+				beq !clamp_right+
+				rts
+			!r0_warp_up:
+				dec robberfloor
+				jmp !set_right+
+
+			!room7:
+				lda copfloor
+				cmp #1
+				beq !r7_down+
+				cmp #2
+				beq !r7_up+
+				rts
+
+			!r7_down:
+				lda robberfloor
+				cmp #1
+				bne !done-
+				inc robberfloor
+				jmp !clamp_right+
+
+			!r7_up:
+				lda robberfloor
+				cmp #2
+				beq !r7_warp_up+
+				cmp #1
+				beq !clamp_left+
+				rts
+			!r7_warp_up:
+				dec robberfloor
+			!set_left:
+				lda #88
+				sta robberxl
+				lda #0
+				sta robberxh
+				rts
+
+			!clamp_left:
+				lda robberxh
+				bne !set_left-
+				lda robberxl
+				cmp #89
+				bcs !set_left-
+				rts
+
+			!set_right:
+				lda #248
+				sta robberxl
+				lda #0
+				sta robberxh
+				rts
+
+			!clamp_right:
+				lda robberxh
+				bne !done-
+				lda robberxl
+				cmp #248
+				bcc !set_right-
+				rts
+
+escaped:
+.byte 0
 
 test_caught:
 {
@@ -255,10 +308,57 @@ robberframe:
 }
 
 
+loot:
+{
+	init:
+				ldy #3
+			!floor:
+				lda random_.random,y
+				and #7
+				tax
+				lda candidate_rooms,x
+				sta room,y
+				lda #0
+				sta collected,y
+				dey
+				bpl !floor-
+				rts
+
+	deploy:
+				ldy #0
+			!floor:
+				lda room,y
+				cmp currentroom
+				bne !next+
+				lda collected,y
+				bne !next+
+
+				// There is one sprite group per floor, so loot takes this slot.
+				jsr clear_object
+				lda kind,y
+				jsr deploy_object
+
+			!next:
+				iny
+				cpy #4
+				bcc !floor-
+				rts
+
+	candidate_rooms:
+	.byte 6, 6, 5, 4, 4, 2, 1, 1
+	kind:
+	.byte OBJECT_GOLD, OBJECT_CASE, OBJECT_GOLD, OBJECT_CASE
+	room:
+	.fill 4, 0
+	collected:
+	.fill 4, 0
+}
+
 clear_object:
 {
 				lda #0
 				sta object_list.type,y
+				sta object_list.num,y
 				ldx timesstride,y
 				
 				lda #[empty_sprite & $3fff] / 64
@@ -270,6 +370,9 @@ clear_object:
 				sta spry,x
 				sta spry + 1,x
 				sta spry + 2,x
+				sta sprxh,x
+				sta sprxh + 1,x
+				sta sprxh + 2,x
 				rts
 }
 
@@ -291,20 +394,6 @@ deploy_object:
 				cmp #OBJECT_CASE
 				bne !tobj+				
 				
-				//it's a case. Just one and central, unless we have already deployed it
-				tya
-				asl
-				asl
-				asl
-				clc
-				adc currentroom
-				tax
-				lda item_collected,x
-				beq !ok+ // we can deploy
-				lda #OBJECT_RADIO
-				jmp deploy_object				
-			!ok:
-				ldx timesstride,y
 				lda #[case_sprite & $3fff] / 64
 				sta sprf,x
 				
@@ -327,21 +416,6 @@ deploy_object:
 				
 				cmp #OBJECT_GOLD
 				bne !tobj+
-				
-				//it's gold. Just one and central, unless we have already deployed it
-				tya
-				asl
-				asl
-				asl
-				clc
-				adc currentroom
-				tax
-				lda item_collected,x
-				beq !ok+ // we can deploy
-				lda #OBJECT_RADIO
-				jmp deploy_object				
-			!ok:
-				ldx timesstride,y
 				
 				lda #[gold_sprite & $3fff] / 64
 				sta sprf,x
@@ -414,6 +488,8 @@ deploy_object:
 				
 				lda #1
 				sta object_list.num,y
+				lda #0
+				sta environment.ball_phase,y
 				
 				lda #32
 				sta sprxl,x
@@ -434,24 +510,21 @@ deploy_object:
 				lda environment.elevator_y - 1,y
 				sta spry,x
 				
-				lda #1
-				sta object_list.num,y
-				
 				jmp !skp+
 				
 	
 			
 			!skp:	
-				//balls come in pairs (ahem....) when level >= 10
+				//balls come in pairs when level >= 9
 				lda gamelevel
-				cmp #10
+				cmp #9
 				bcs !pair+
 				jmp !next+
 				
 			!pair:	
-				//add an additional ball in the center
+				//add an additional ball spaced 128px from the first
 				
-				lda #160 + 32//+ 0
+				lda #160
 				sta sprxl + 1,x
 				
 				lda #2
@@ -487,26 +560,16 @@ deploy_object:
 				sta object_list.num,y
 				jmp !dir+
 			!skp:	
-				cmp #16
-				bcs !skp+
-				//11<=l<15
+				//l>=11: 2 trolleys at speed 2 (1 in elevator room)
 				lda #2
 				sta object_list.speed,y
 				sta object_list.num,y
-				jmp !dir+
-			!skp:
-				//l>=16
-				lda #8
-				sta object_list.speed,y
+				lda currentroom
+				cmp #ELEVATOR_ROOM
+				bne !dir+
 				lda #1
-				sta object_list.num,y	
-				//jmp !dir+
+				sta object_list.num,y
 			!dir:
-				
-				lda gamelevel
-				cmp #7
-				bcs !random+	
-				
 				bit copx
 				bmi !right+
 			!left:
@@ -550,13 +613,6 @@ deploy_object:
 				sta sprxh + 1,x
 				jmp !next+
 				
-			!random:
-			
-				lda random_.random,y
-				lsr
-				bcs !left-
-				jmp !right-			
-				
 	
 		!tobj:		
 				//then it's a plane!
@@ -589,16 +645,12 @@ deploy_object:
 				sta object_list.speed,y
 						
 			!dir:
-				lda gamelevel
-				cmp #8
-				bcs !random+	
-				
 				bit copx
 				bmi !right+
 			!left:
 				lda #<[320-24]
 				sta sprxl,x
-				lda #>[320-25]
+				lda #>[320-24]
 				sta sprxh,x
 				lda #1
 				sta object_list.dir,y
@@ -612,12 +664,6 @@ deploy_object:
 				sta object_list.dir,y
 				jmp !next+
 				
-			!random:
-				lda random_.random,y
-				lsr
-				bcs !left-
-				jmp !right-	
-				
 				
 		!next:		
 				
@@ -628,10 +674,13 @@ deploy_object:
 }
 
 
+.const BALL_LOW_PERIOD = 83
+.const BALL_HIGH_PERIOD = 109
+
 balljumppath:
-.fill 64, 10 * sin(PI * i / 64.0) - 4
+.fill BALL_LOW_PERIOD, 10 * sin(PI * i / BALL_LOW_PERIOD) - 4
 balljumppath_hi:
-.fill 64, 21 * sqrt(sin(PI * i / 64.0)) - 4
+.fill BALL_HIGH_PERIOD, 21 * sqrt(sin(PI * i / BALL_HIGH_PERIOD)) - 4
 
 timesstride:
 .fill 4, STRIDE * i

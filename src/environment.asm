@@ -1,92 +1,85 @@
 environment:
 {
 
-	init:
-	{			lda #7
-				sta elevator_qtick
-				lda random_.random
-				and #126 //0 to 126 in 2 steps
-				sta elevator_clock
-				lda random_.random
-				and #1
-				sta elevator_level //randomly center of top floor.
-				beq !topf+
-			
-				//central floor. Let's give it a random direction
-				lda random_.random + 1
-				and #1
-				sta elevator_dir
-				jmp !done+
-				
-			!topf:
-				lda #1 //going down
-				sta elevator_dir
-			!done:
-				
-				rts
-	}
-			
-		
 	update:
-	{			
-				//elevator logic
-				
-			!next:	
-				//in case the cop is in the elevator, we must speed it up.
-				lda #STATUS_ELEVATOR
-				bit cop.status
-				beq !next+
-				lda elevator_clock
-				cmp #6
-				bcc !next+
-
-				ldx elevator_level
-				lda elevator_startclosing,x
-				sec
-				sbc #24
-				cmp elevator_clock
-				bcc !next+
-				sta elevator_clock		
-	
-	!next:
-				
-				
+	{
 				dec elevator_qtick
-				bpl !next+
-				lda #7
+				bmi !qtick_wrap+
+				jmp !next+
+			!qtick_wrap:
+				lda #ELEVATOR_TICK_FRAMES - 1
 				sta elevator_qtick
-			
-				inc elevator_clock
-			
-				// if level > 8 and cop is at the same level of the elevator
-				// and he is not inside the elevator, and the elevator is in state "open"
-				// then the clock runs twice as fast.
-				lda gamelevel
-				cmp #8
-				bcc !skp+
-				lda #STATUS_ELEVATOR
-				bit cop.status
-				bne !skp+
-				lda copfloor
-				sec
-				sbc #1
-				cmp elevator_level
-				bne !skp+
-				lda elevator_clock
-				cmp #6
-				bcc !skp+
-				cmp elevator_startclosing,x
-				bcs !skp+
-				
-				inc elevator_clock
-				
-			!skp:	
-					
-				lda elevator_clock
-				ldx elevator_level
-				cmp elevator_cap,x
-				bcc !next+
 
+				inc elevator_clock
+				lda elevator_clock
+				cmp #ELEVATOR_OPEN_START
+				bne !check_depart+
+
+				// Wait for any floor hazard to clear the screen edge before opening doors.
+				lda currentroom
+				cmp #ELEVATOR_ROOM
+				bne !to_next+
+				ldy elevator_level
+				iny
+				lda object_list.type,y
+				cmp #OBJECT_BALL
+				bcc !to_next+
+				ldx timesstride,y
+				lda sprxh,x
+				bne !hold_open+
+				lda sprxl,x
+				cmp #24
+				bcc !do_pause+
+			!hold_open:
+				dec elevator_clock
+				lda #0
+				sta elevator_qtick
+			!to_next:
+				jmp !next+
+			!do_pause:
+				jsr pause_elevator_hazard
+				jmp !next+
+
+			!check_depart:
+				ldx #ELEVATOR_STOP_TICKS
+				lda currentroom
+				cmp #ELEVATOR_ROOM
+				beq !got_stop+
+				ldx #ELEVATOR_STOP_TICKS_OUTSIDE
+			!got_stop:
+				cpx elevator_clock
+				beq !do_depart+
+				bcs !to_next-
+			!do_depart:
+				ldx elevator_level
+				bne !not_top+
+				ldy #1
+				jmp !have_next+
+			!not_top:
+				cpx #2
+				bne !mid_level+
+				ldy #1
+				jmp !have_next+
+			!mid_level:
+				ldy #0
+				lda elevator_dir
+				bne !have_next+
+				ldy #2
+			!have_next:
+				// Hold departure while Harry is on the destination floor in the lift room.
+				lda currentroom
+				cmp #ELEVATOR_ROOM
+				bne !depart+
+				cmp robberroom
+				bne !depart+
+				iny
+				cpy robberfloor
+				bne !depart+
+				dec elevator_clock
+				jmp !next+
+
+			!depart:
+				jsr resume_elevator_hazard
 				lda #0	
 				sta elevator_clock
 	
@@ -118,6 +111,10 @@ environment:
 	
 	roomcode:	jsr the_rts
 	
+				lda freeze.stun_frames
+				beq !move_actors+
+				rts
+			!move_actors:
 				//move all the actors
 				
 				ldy #0 //loops on floors
@@ -367,6 +364,34 @@ environment:
 	
 	move_balls:
 	{
+				lda ball_phase,y
+				clc
+				adc #1
+				sta p0tmp + 3
+				lda #BALL_LOW_PERIOD
+				ldx gamelevel
+				cpx #5
+				bcc !check_wrap+
+				cpx #9
+				bcc !use_high+
+				cpx #13
+				bcc !check_wrap+
+			!use_high:
+				lda #BALL_HIGH_PERIOD
+			!check_wrap:
+				cmp p0tmp + 3
+				bne !no_wrap+
+				lda #0
+				sta ball_phase,y
+				sty p0tmp + 2
+				:sfx(SFX_BALLBOUNCE)
+				ldy p0tmp + 2
+				jmp !phase_done+
+			!no_wrap:
+				lda p0tmp + 3
+				sta ball_phase,y
+			!phase_done:
+				ldx timesstride,y
 				txa
 				clc
 				adc object_list.num,y
@@ -385,9 +410,9 @@ environment:
 				sta sprxh,x
 				bpl !nound+
 				
-				lda #1
+				lda #>[320 + 24]
 				sta sprxh,x
-				lda #128
+				lda #<[320 + 24]
 				sta sprxl,x
 				
 			!nound:	
@@ -409,7 +434,7 @@ environment:
 				lsr
 				lda sprxl,x
 				ror
-				cmp #192
+				cmp #[320 + 24] / 2
 				bcc !noov+
 			
 				lda #0
@@ -429,30 +454,20 @@ environment:
 	update_ball_y_and_f:
 	{
 				stx p0tmp + 1 //savex
-				lda sprxl,x
-				and #63
-				
-				bne !nosfx+
-			
-				sta p0tmp + 3
-				sty p0tmp + 2
-				:sfx(SFX_BALLBOUNCE)
-				ldy p0tmp + 2
-				lda p0tmp + 3
-				
-					
-			!nosfx:
-				
-				tax
+				ldx ball_phase,y
 				lda gamelevel
 				cmp #5
-				bcc !skp+
-				txa
-				clc
-				adc #64 //high jump
-				tax
-			!skp:	
+				bcc !low_bounce+
+				cmp #9
+				bcc !high_bounce+
+				cmp #13
+				bcc !low_bounce+
+			!high_bounce:
+				lda balljumppath_hi,x
+				jmp !apply_y+
+			!low_bounce:
 				lda balljumppath,x
+			!apply_y:
 				sta p0tmp + 2
 				ldx p0tmp + 1
 				lda environment.elevator_y - 1,y
@@ -490,26 +505,61 @@ environment:
 elevator_y:
 .byte 120,120 + 32, 120 + 64	
 	
-elevator_cap:
-.byte 126,126,126
-//.byte 48,48,48 // for testing purposes
-
-elevator_startclosing:
-.byte 126 - 24, 126 - 24, 126 - 24
-//.byte 32,32,32 // for testing purposes
-
-elevator_dir:	//1 = going up. 0 = going down
-.byte 1
-elevator_level: //0-2
+// Start on the bottom floor going up and keep the lift phase across chases and new games.
+elevator_dir:
+.byte 1 // 1 = up, 0 = down
+elevator_level:
 .byte 2
-elevator_qtick: //7-0
-.byte 7	
-elevator_clock: //0-254 (or 0-86 if level 2)
-.byte 0	
-	
-				
+elevator_qtick:
+.byte ELEVATOR_TICK_FRAMES - 1
+elevator_clock:
+.byte 0
+
 escalator_clock:
 .byte 0
+
+ball_phase:
+.fill 4, 0
+elevator_paused_floor:
+.byte 0
+elevator_saved_type:
+.byte 0
+
+	pause_elevator_hazard:
+	{
+				lda elevator_paused_floor
+				bne !done+
+				ldy elevator_level
+				iny
+				lda object_list.type,y
+				cmp #OBJECT_BALL
+				bcc !done+
+				sty elevator_paused_floor
+				sta elevator_saved_type
+				jsr clear_object
+			!done:
+				rts
+	}
+
+	resume_elevator_hazard:
+	{
+				lda currentroom
+				cmp #ELEVATOR_ROOM
+				bne !clear_only+
+				ldy elevator_paused_floor
+				beq !done+
+				lda elevator_saved_type
+				ldx #0
+				stx elevator_paused_floor
+				stx elevator_saved_type
+				jmp deploy_object
+			!clear_only:
+				lda #0
+				sta elevator_paused_floor
+				sta elevator_saved_type
+			!done:
+				rts
+	}
 
 
 .var inittbl = List().add(
@@ -726,11 +776,6 @@ jumptable:
 				bcc !done+
 				
 				lda #OBJECT_PLANE
-				ldx gamelevel
-				cpx #7
-				bne !skp+
-				lda #OBJECT_GOLD
-			!skp:
 				ldy #2
 				jsr deploy_object
 				
@@ -746,45 +791,36 @@ jumptable:
 	roomcode2:
 	{
 		init:
-				
+				lda #OBJECT_BALL
+				ldy #3
+				jsr deploy_object
+
 				lda gamelevel
-				cmp #8
-				bcc !skp+
-				lda #8
-			!skp:
-				asl
-				asl
-				adc #<[init_list - 4]
-				sta p0tmp + 2
-				lda #>[init_list - 4]
-				adc #0
-				sta p0tmp + 3
-				
+				cmp #2
+				bcc !done+
+
+				lda #OBJECT_RADIO
 				ldy #0
-				
-				lda (p0tmp + 2),y
 				jsr deploy_object
-				iny
-				lda (p0tmp + 2),y
+
+				lda gamelevel
+				cmp #3
+				bcc !done+
+
+				lda #OBJECT_TROLLEY
+				ldy #2
 				jsr deploy_object
-				iny
-				lda (p0tmp + 2),y
+
+				lda gamelevel
+				cmp #4
+				bcc !done+
+
+				lda #OBJECT_PLANE
+				ldy #1
 				jsr deploy_object
-				iny
-				lda (p0tmp + 2),y
-				jsr deploy_object
-					
+
+			!done:
 				rts
-		init_list:		
-				.byte 0,			0,				0,					OBJECT_BALL	
-				.byte 0,			0,				0,					OBJECT_BALL
-				.byte OBJECT_GOLD,	0,				OBJECT_TROLLEY,		OBJECT_BALL
-				.byte OBJECT_RADIO,	OBJECT_PLANE,	OBJECT_TROLLEY,		OBJECT_BALL
-				.byte OBJECT_RADIO,	OBJECT_PLANE,	OBJECT_TROLLEY,		OBJECT_BALL
-				.byte OBJECT_GOLD,	OBJECT_PLANE,	OBJECT_TROLLEY,		OBJECT_BALL
-				.byte OBJECT_RADIO,	OBJECT_PLANE,	OBJECT_TROLLEY,		OBJECT_BALL
-				.byte OBJECT_RADIO,	OBJECT_PLANE,	OBJECT_GOLD,		OBJECT_BALL
-				
 		update:
 				rts
 				
@@ -794,10 +830,6 @@ jumptable:
 	roomcode3:
 	{
 		init:	
-				lda #OBJECT_BALL
-				ldy #2
-				jsr deploy_object
-				
 				ldx gamelevel
 				cpx #3
 				bcc !done+
@@ -809,14 +841,23 @@ jumptable:
 				lda #OBJECT_TROLLEY
 				ldy #1
 				jsr deploy_object
-						
-				ldx gamelevel
-				cpx #6
-				bcc !done+
-				
-				lda #OBJECT_RADIO
+
+				lda #OBJECT_TROLLEY
 				ldy #3
 				jsr deploy_object
+						
+				ldx gamelevel
+				cpx #4
+				bcc !check_pause+
+				
+				lda #OBJECT_PLANE
+				ldy #2
+				jsr deploy_object
+			!check_pause:
+				lda elevator_clock
+				cmp #ELEVATOR_OPEN_START
+				bcc !done+
+				jsr pause_elevator_hazard
 			!done:		
 				rts
 	
@@ -841,16 +882,20 @@ jumptable:
 			!skp:	
 				lda elevator_clock
 				
-				cmp #5
+				cmp #ELEVATOR_OPEN_START
+				bcc !closed+
+
+				cmp #ELEVATOR_OPEN_TICK
 				bcc !opening+	
 				
-				cmp elevator_startclosing,x
+				cmp #ELEVATOR_CLOSE_TICK
 				bne !skp+
 				
-				//clock = 0 means starts opening. Play the sfx`
-				
+				lda elevator_qtick
+				cmp #ELEVATOR_TICK_FRAMES - 1
+				bne !no_door_sfx+
 				:sfx(SFX_DOOR)
-				ldx elevator_level
+			!no_door_sfx:
 				lda elevator_clock
 				jmp !closing+
 			!skp:			
@@ -858,7 +903,9 @@ jumptable:
 				bcc !open+ 
 				
 			!closing:
-				sbc elevator_startclosing,x
+				lda #ELEVATOR_STOP_TICKS
+				sec
+				sbc elevator_clock
 				cmp #4
 				bcc !ok+
 			!closed:
@@ -867,7 +914,6 @@ jumptable:
 				jmp !next+	
 				
 			!ok:	
-				eor #3
 				asl
 				tax
 				jsr drawelevatordoor
@@ -879,6 +925,8 @@ jumptable:
 				jmp !next+
 					
 			!opening:
+				sec
+				sbc #ELEVATOR_OPEN_START - 1
 				asl
 				tax
 				jsr drawelevatordoor
@@ -907,17 +955,14 @@ jumptable:
 				
 				ldx elevator_level
 				lda elevator_clock
-				cmp elevator_startclosing,x
-				bcc !ok+
+				cmp #6
+				bcs !ok+
 				
-				//it's in an intermediate stage
+				//it's in an intermediate stage just after arriving on a new level
 				cpx #0
 				bne !skp+
 				
-				//arrows down
-			
 				ldy #2
-			
 				jmp !ok+
 		!skp:	cpx #2
 				bne !skp+
@@ -926,11 +971,11 @@ jumptable:
 				jmp !ok+
 				
 		!skp:		
-				//central so it depends on direction
-				ldy #6
+				//central so it depends on which floor we arrived from
+				ldy #2
 				lda elevator_dir
 				beq !ok+
-				ldy #2
+				ldy #6
 
 			!ok:	
 				lda dial_map,y
@@ -1016,14 +1061,6 @@ jumptable:
 	roomcode4:
 	{
 		init:
-				ldx gamelevel
-				cpx #1
-				bne !skp+
-				
-				lda #OBJECT_GOLD
-				ldy #0
-				jsr deploy_object
-		!skp:		
 				lda #OBJECT_BALL
 				ldy #1
 				jsr deploy_object
@@ -1064,38 +1101,8 @@ jumptable:
 	roomcode5:
 	{
 		init:
-				//the following can be overwritten
-				lda #OBJECT_CASE
-				ldy #1
-				jsr deploy_object
-				
-				lda #OBJECT_GOLD
-				ldy #2
-				jsr deploy_object
-				
-				lda #OBJECT_CASE
-				ldy #3
-				jsr deploy_object
-				
-				lda gamelevel
-				cmp #1
-				beq !done+
-				
-				and #1
-				
-				beq !alarm+
-				lda #OBJECT_GOLD
-				jmp !skp+
-			!alarm:	
-				lda #OBJECT_RADIO
-			!skp:
-				ldy #0
-				jsr deploy_object
-				
-				
-			!done:	
-				rts
-		
+				jmp roomcode1.init
+
 		update:
 				rts
 	}
@@ -1130,17 +1137,10 @@ jumptable:
 				cmp #2
 				bcc !done+
 				
-				//it's a radio, unless it's level 4, then it's gold
-				ldy #0
-				cmp #4
-				bne !rd+
-				lda #OBJECT_GOLD
-				jmp !+
-			!rd:	
 				lda #OBJECT_RADIO
-			!:
-				jsr deploy_object	
-				
+				ldy #0
+				jsr deploy_object
+
 			!done:	
 				rts
 		update:

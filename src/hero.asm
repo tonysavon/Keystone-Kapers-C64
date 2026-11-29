@@ -1,3 +1,5 @@
+.const JUMP_FRAMES = 35
+
 .label STATUS_MOVING	= %00000001
 .label STATUS_DIRECTION = %00000010
 .label STATUS_JUMPING	= %00000100
@@ -25,7 +27,7 @@ cop:
 				ldx #3
 				stx copfloor
 			
-				lda #148
+				lda #172 / 2
 				sta copx
 				lda environment.elevator_y - 1,x
 				sta copy
@@ -67,10 +69,10 @@ cop:
 
 				ldx #[cop_sprites & $3fff] / 64 + 3
 				lda cop.jumpclock
-				cmp #6
+				cmp #7
 				bcc !skp+
 				inx
-				cmp #24
+				cmp #26
 				bcc !skp+
 				inx
 			!skp:	
@@ -78,7 +80,7 @@ cop:
 						
 				inc cop.jumpclock
 				lda cop.jumpclock
-				cmp #32
+				cmp #JUMP_FRAMES
 				bne !skp+
 				lda cop.status
 				and #[$ff - STATUS_JUMPING]
@@ -212,7 +214,7 @@ jumpclock:
 .byte 0
 
 jumppath:
-.fill 32 ,9.9 * sqrt(sin(PI * i / 32.0))
+.fill JUMP_FRAMES, 9.9 * sqrt(sin(PI * i / JUMP_FRAMES))
 
 
 }

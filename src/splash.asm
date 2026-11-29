@@ -88,7 +88,6 @@ splash:
 				lda $dc00
 				sta joy
 	
-				jsr select_level
 							
 	
 				lda button
@@ -125,82 +124,9 @@ splash:
 				inc button
 			!skp:
 				jmp loop
-				
-				
-	select_level:
-	{
-				//print the level anyway
-				ldx #'0'
-				lda menulevel
-				cmp #10
-				bcc !singledigit+
-				sbc #10
-				ldx #'1'
-				clc
-			!singledigit:	
-				adc #'0'
-				sta $3400 + 23 * 40 + 38
-				stx $3400 + 23 * 40 + 37
-	
-				lda menulevel
-				sec
-				sbc #1
-				lsr
-				lsr
-				tax 
-				lda dcol,x
-				sta $d800 + 23 * 40 + 38
-				sta $d800 + 23 * 40 + 37
-				
-				lda jtimer
-				beq !skp+
-				
-				dec jtimer
-				
-				rts	
-				
-			!skp:
-			
-				lda #%00000001
-				bit joy
-				beq !incl+
-				asl
-				bit joy
-				beq !decl+
-				rts
-				
-			!incl:
-			
-				lda menulevel
-				cmp #16
-				bcs !done+
-				inc menulevel
-				lda #10
-				sta jtimer
-			!done:	
-				rts
-				
-			!decl:
-				lda menulevel
-				cmp #2
-				bcc !done-
-				dec menulevel
-				lda #10
-				sta jtimer
-				rts	
-				
-					
-				
-	}								
-				
+
 button:
 .byte 0
 joy:
 .byte 0
-jtimer:
-.byte 0
-
-dcol:
-.byte 13,7,8,2
-}				
-
+}

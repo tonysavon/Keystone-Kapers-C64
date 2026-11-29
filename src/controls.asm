@@ -9,10 +9,36 @@ controls:
 				sta fire
 		
 				
-				//if it's jumping or on escalator, we can't control!
-				lda #STATUS_JUMPING | STATUS_ESCALATOR	
+				//if it's on escalator, we can't control!
+				lda #STATUS_ESCALATOR
+				bit cop.status
+				beq !check_jump+
+				jmp !done+
+			!check_jump:
+				lda #STATUS_JUMPING
 				bit cop.status
 				beq !ok+
+				// Allow 2-frame grace window for a standing jump to pick up left/right direction.
+				lda #STATUS_MOVING
+				bit cop.status
+				bne !jump_locked+
+				lda cop.jumpclock
+				cmp #3
+				bcs !jump_locked+
+				cpx #1
+				beq !jump_right+
+				cpx #$ff
+				bne !jump_locked+
+				lda cop.status
+				ora #STATUS_DIRECTION | STATUS_MOVING
+				sta cop.status
+				jmp !done+
+			!jump_right:
+				lda cop.status
+				and #[$ff - STATUS_DIRECTION]
+				ora #STATUS_MOVING
+				sta cop.status
+			!jump_locked:
 				jmp !done+
 			!ok:			
 			
@@ -24,14 +50,12 @@ controls:
 				beq !testexit+
 				jmp !done+
 			!testexit:	
-				ldy environment.elevator_level
-				
 				//right time?
 				lda environment.elevator_clock
-				cmp #5
+				cmp #ELEVATOR_OPEN_TICK
 				bcc !noexit+
 				
-				cmp environment.elevator_startclosing,y
+				cmp #ELEVATOR_CLOSE_TICK
 				bcs !noexit+
 				
 				lda cop.status
@@ -48,14 +72,18 @@ controls:
 				jmp !done+		
 			
 			!noelevator:
-				//first check y
-				
-				//check if we can enter elevator
+				lda cop.status
+				and #[$ff - STATUS_DUCKING]
+				sta cop.status
+
+				//check if we can enter elevator (requires pure Up, not diagonal)
 				cpy #$ff
 				bne !test_duck+
+				cpx #0
+				bne !testx+
 				
 				lda currentroom
-				cmp #3
+				cmp #ELEVATOR_ROOM
 				bne !testx+
 				
 				ldy environment.elevator_level
@@ -65,17 +93,17 @@ controls:
 			
 				//right time?
 				lda environment.elevator_clock
-				cmp #5
+				cmp #ELEVATOR_OPEN_TICK
 				bcc !testx+
 				
-				cmp environment.elevator_startclosing,y
+				cmp #ELEVATOR_CLOSE_TICK
 				bcs !testx+
 				
 				//right position?
 				lda copx
-				cmp #$a8 / 2
+				cmp #$aa / 2
 				bcc !testx+
-				cmp #$b2 / 2
+				cmp #$b0 / 2
 				bcs !testx+
 				
 				//enter elevator!
@@ -93,27 +121,15 @@ controls:
 				sta prioritylevel1 + 1
 				sta prioritylevel2 + 1
 				
-				//speed up elevator if we are not about to close anyway
-				lda environment.elevator_startclosing,y
-				sec
-				sbc #24
-				cmp environment.elevator_clock
-				bcc !skp+
-				sta environment.elevator_clock
-				
-			!skp:	
 				jmp !done+
-				
-					
-			!test_duck:	
-				lda cop.status
-				and #[$ff - STATUS_DUCKING]
+
+		!test_duck:
 				cpy #$01
-				bne !skp+
+				bne !testx+
 				
 				//wants to duck
+				lda cop.status
 				ora #STATUS_DUCKING
-			!skp:
 				sta cop.status
 				
 				
